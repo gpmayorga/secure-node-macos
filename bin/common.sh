@@ -23,32 +23,46 @@ is_truthy() {
     [[ "$val" == "1" ]] || [[ "$val" == "true" ]] || [[ "$val" == "yes" ]] || [[ "$val" == "on" ]]
 }
 
+# Physical directory of the file a path finally points to, following
+# symlinks (no `readlink -f`: macOS bash 3.2 environments may lack it).
+real_dir_of() {
+    local f="$1" link
+    while [[ -L "$f" ]]; do
+        link="$(readlink "$f")"
+        if [[ "$link" == /* ]]; then f="$link"; else f="$(dirname "$f")/$link"; fi
+    done
+    (cd -P "$(dirname "$f")" 2>/dev/null && pwd)
+}
+
+# True for this shims directory or any other copy of it (clone, worktree).
+is_shims_dir() {
+    local dir="$1"
+    [[ -n "$dir" ]] || return 1
+    [[ "$dir" == "$(cd -P "$NODE_SHIMS_DIR" 2>/dev/null && pwd)" ]] && return 0
+    [[ -f "$dir/common.sh" && -f "$dir/node-shell" ]]
+}
+
 # Execute command using local installation (bypass Docker)
 exec_local() {
     local tool="$1"
     shift
-    
-    # Build PATH without the shims directory
-    local old_path="${PATH:-}"
-    local new_path=""
-    IFS=':' read -ra path_parts <<< "$old_path"
+
+    # Find the first $tool on PATH that is not a shim. Skipping only our own
+    # directory is not enough: with a second shims directory on PATH (another
+    # clone or worktree), or a symlink to a shim, each shim would find and
+    # exec the other one forever.
+    local tool_path="" part candidate
+    local -a path_parts
+    IFS=':' read -ra path_parts <<< "${PATH:-}"
     for part in "${path_parts[@]}"; do
-        # Normalize paths for comparison
-        local normalized_part
-        normalized_part="$(cd -P "$part" 2>/dev/null && pwd || echo "$part")"
-        local normalized_shims
-        normalized_shims="$(cd -P "$NODE_SHIMS_DIR" 2>/dev/null && pwd || echo "$NODE_SHIMS_DIR")"
-        
-        if [[ "$normalized_part" != "$normalized_shims" ]]; then
-            [[ -n "$new_path" ]] && new_path="${new_path}:"
-            new_path="${new_path}${part}"
-        fi
+        [[ -n "$part" ]] || part="."
+        candidate="$part/$tool"
+        [[ -f "$candidate" && -x "$candidate" ]] || continue
+        is_shims_dir "$(real_dir_of "$candidate")" && continue
+        tool_path="$candidate"
+        break
     done
-    
-    # Search for the tool in the modified PATH
-    local tool_path
-    tool_path="$(PATH="$new_path" command -v "$tool" 2>/dev/null || true)"
-    
+
     if [[ -z "$tool_path" ]]; then
         echo "❌ Local override requested but '$tool' was not found outside the Docker shims." >&2
         echo "   Either install $tool locally or remove NODE_SHIMS_MODE/NODE_SHIMS_LOCAL." >&2
