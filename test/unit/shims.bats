@@ -197,6 +197,35 @@ EOF
     [[ "$output" == *"not found outside the Docker shims"* ]]
 }
 
+@test "local override skips other shims directories and symlinks to shims" {
+    # A second copy of bin/ (another clone or worktree) and a symlink to a
+    # shim used to make the shims exec each other forever.
+    mkdir "$STUB_DIR/host" "$STUB_DIR/links"
+    cp -R "$SHIMS_DIR" "$STUB_DIR/other-clone-bin"
+    ln -s "$SHIMS_DIR/node" "$STUB_DIR/links/node"
+    printf '#!/bin/sh\necho "host node $*"\n' > "$STUB_DIR/host/node"
+    chmod +x "$STUB_DIR/host/node"
+    local base="$PATH"
+
+    PATH="$base:$STUB_DIR/other-clone-bin:$STUB_DIR/links:$STUB_DIR/host" \
+        NODE_SHIMS_MODE=local run timeout 20 node -v
+    [ "$status" -eq 0 ]
+    [ "$output" = "host node -v" ]
+
+    # Started from the other copy, it must still skip this one.
+    PATH="$STUB_DIR/other-clone-bin:$base:$STUB_DIR/host" \
+        NODE_SHIMS_MODE=local run timeout 20 "$STUB_DIR/other-clone-bin/node" -v
+    [ "$status" -eq 0 ]
+    [ "$output" = "host node -v" ]
+
+    # No host node at all: a clear error, not a loop.
+    PATH="$base:$STUB_DIR/other-clone-bin:$STUB_DIR/links" \
+        NODE_SHIMS_MODE=local run timeout 20 node -v
+    [ "$status" -ne 124 ]
+    [[ "$output" == *"not found outside the Docker shims"* ]]
+    [ ! -e "$DOCKER_ARGS_LOG" ]
+}
+
 @test "node falls back to host node only for scripts outside the project" {
     mkdir "$STUB_DIR/host" "$STUB_DIR/app"
     printf '#!/bin/sh\necho "host node $*"\n' > "$STUB_DIR/host/node"
