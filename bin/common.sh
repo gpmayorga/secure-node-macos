@@ -1033,6 +1033,10 @@ prepare_tool_mounts() {
 
     __SHIM_TOOL_MOUNTS=(
         -v "$HOME/.npm":/root/.npm
+        # npx installs into a per-container tmpfs. On a Docker Desktop bind
+        # mount, npm's lock dir changes inode mid-install and npx aborts with
+        # ECOMPROMISED. Downloads stay cached in ~/.npm/_cacache.
+        --tmpfs /root/.npm/_npx:exec
         -v "$HOME/.npmrc":/root/.npmrc
         -v "$HOME/.cache/pnpm":/root/.cache/pnpm
         -v "$HOME/.cache/yarn":/root/.cache/yarn
