@@ -99,6 +99,11 @@ recorded_image() {
     done
 }
 
+@test "npx installs into a tmpfs, not the mounted npm cache" {
+    npx --version
+    docker_args_have --tmpfs /root/.npm/_npx:exec
+}
+
 @test "project is mounted at its real path and at /work" {
     node index.js
     local physical
